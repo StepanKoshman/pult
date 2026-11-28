@@ -6578,14 +6578,17 @@ const App = {
   async start() {
     Theme.start();
     document.documentElement.style.setProperty('--ui', store.get('ui', 1));
-    if (!navigator.usb && !navigator.serial && !navigator.bluetooth) setTimeout(() => toast('В этом окне браузер не даёт доступа к USB и Bluetooth. Работают демо-приборы. Для настоящих приборов откройте pult.html в Chrome или Edge.', 'warn', 12000), 800);
+    /* Демо-приборы при запуске только там, где настоящих не подключить (нет
+       WebUSB / Serial / Bluetooth); иначе их включает «Подключить прибор» → «Демо». */
+    const noHw = !navigator.usb && !navigator.serial && !navigator.bluetooth;
+    if (noHw) setTimeout(() => toast('В этом окне браузер не даёт доступа к USB и Bluetooth. Работают демо-приборы. Для настоящих приборов откройте pult.html в Chrome или Edge.', 'warn', 12000), 800);
     $('#connect').addEventListener('click', () => this.connectDialog());
     $('#addwin').addEventListener('click', () => this.windowsDialog());
     $('#theme').addEventListener('click', () => this.themeDialog());
     $('#layout').addEventListener('click', () => this.layoutDialog());
     Devices.on('change', () => this.drawDevs());
     Bus.on('desk', () => this.drawTabs()); Bus.on('desks', () => this.drawTabs());
-    await this.startDemo();
+    if (noHw) await this.startDemo();
     for (const c of Calc.items) { try { this.addCalc({ ...c }, true); } catch { } }
     let lay = store.get('layout', null);
     /* Столы EL15 появились в 1.3.0: добавить их к сохранённой раскладке один раз. */
