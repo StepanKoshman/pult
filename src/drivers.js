@@ -344,6 +344,9 @@ const Devices = new (class extends Emitter {
   get(id) { return this.list.find(d => d.id === id); }
   async attach(tr) {
     if (tr.proto === 'c2') return this.attachC2(tr);
+    if (tr.proto === 'dp100') return this.attachDp100(tr);
+    /* C2 Std/Pro через общую карточку Bluetooth LE: по имени отдаём в свой протокол C2, иначе *IDN? не дождётся ответа. */
+    if (tr instanceof BleLink && /^(ATK-?)?C2/i.test(tr.name || '')) return this.attachC2Ble(tr);
     await tr.open();
     const link = new Link(tr);
     let idn, sa = null;
@@ -407,6 +410,22 @@ const Devices = new (class extends Emitter {
     const same = this.get(dev.id);
     if (same) await this.remove(same);
     try { await dev.start(); } catch (e) { dev.alive = false; dev.offFrame?.(); Hub.removeDev(dev.id); await link.close().catch(() => { }); throw e; }
+    this.list.push(dev);
+    this.emit('change');
+    return dev;
+  }
+  /* DP100 по USB HID: свой двоичный протокол, сначала сведения 0x10. */
+  async attachDp100(tr) {
+    await tr.open();
+    const link = new Dp100Link(tr);
+    let info = null;
+    for (let i = 0; i < 3 && !info; i++) info = dpInfo(await link.request(DP_F.DEV, [], { timeout: 800 }).catch(() => null));
+    if (!info) { await link.close(); throw new Error('DP100 не ответил на запрос сведений. Проверьте кабель и что прибор включён (не в режиме обновления).'); }
+    if (info.run === 0xBB) { await link.close(); throw new Error('DP100 сейчас в загрузчике (идёт или прервалось обновление прошивки). Пульт к нему не подключается, чтобы не мешать программе обновления.'); }
+    const dev = new DP100(link, info);
+    const same = this.get(dev.id);
+    if (same) await this.remove(same);
+    try { await dev.start(); } catch (e) { dev.alive = false; Hub.removeDev(dev.id); await link.close().catch(() => { }); throw e; }
     this.list.push(dev);
     this.emit('change');
     return dev;
