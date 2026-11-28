@@ -52,6 +52,7 @@ const SIM_FUNCS = {
 class SimDM40 extends SimBase {
   constructor() {
     super();
+    this.tc = { on: false, t0: 25, k: new Array(14).fill(0) };
     this.f = 'VOLT'; this.rate = 'FAST'; this.ahold = 0; this.smooth = 0; this.smoothR = 'FAST'; this.limit = [null, null]; this.limitOn = 0; this.neg = 0;
     this.rangeAuto = true; this.range = 6; this.stat = 0; this.bt = 1;
     this.run = true; this.ts = 1e-3; this.vs = 1; this.coup = 'DC'; this.offs = 0; this.tl = 0; this.slope = 'POS'; this.sweep = 'AUTO'; this.src = 'CHAN1'; this.status = 'TD';
@@ -95,6 +96,16 @@ class SimDM40 extends SimBase {
     if (k === 'SYST:ERR') return this.errors.shift() || '0,"No error"';
     if (k === 'SYST:MOD') return 'DM40C,3,60000';
     if (k === 'SYST:TEMP') return nr3(31.2 + rnd(.1));
+    /* Температурная коррекция opendm40 0.4.27 (TCOR). */
+    if (/^TCOR(RECTION)?(:STAT(E)?)?$/.test(k)) { if (q) return this.tc.on ? '1' : '0'; this.tc.on = sw(this.tc.on); return null; }
+    if (/^TCOR(RECTION)?:(VOLT(AGE)?|RES(ISTANCE)?)$/.test(k)) {
+      const v = /:VOLT/.test(k), [r, p] = arg.split(',').map(parseFloat), list = v ? [0.06, 0.6, 6, 60, 600, 1000] : [60, 600, 6e3, 6e4, 6e5, 6e6, 6e7, 6e8];
+      const i = list.findIndex(x => r / x > 0.7 && r / x < 1.43); if (i < 0) { this.errors.push('-224,"Illegal parameter value"'); return q ? '' : null; }
+      const j = i + (v ? 0 : 6); if (q) return nr3(this.tc.k[j]); if (Number.isFinite(p)) this.tc.k[j] = Math.round(p * 10) / 10; return null;
+    }
+    if (/^TCOR(RECTION)?:T0$/.test(k)) { if (q) return nr3(this.tc.t0); if (Number.isFinite(num)) this.tc.t0 = num; return null; }
+    if (/^TCOR(RECTION)?:TEMP(ERATURE)?$/.test(k)) return nr3(27.3 + rnd(.05)) + ',' + nr3(12);
+    if (/^TCOR(RECTION)?:ALL$/.test(k)) return [this.tc.on ? 1 : 0, nr3(this.tc.t0), ...this.tc.k.map(nr3)].join(',');
     if (k === 'SYST:ALER') return 'NONE';
     if (k === 'SYST:ALER:ENAB') return q ? '7' : null;
     if (k === 'SYST:ALER:ALAR') return q ? 'LOUD' : null;

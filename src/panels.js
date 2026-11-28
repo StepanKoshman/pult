@@ -549,6 +549,57 @@ WM.define('dm40-inrush', {
   },
 });
 
+/* ---------- DM40: температурная коррекция ---------- */
+/* Прошивка opendm40 0.4.27+: показание DC mV / V и Ω × (1 − k·10⁻⁶·(T − T0)),
+   T — внутренний датчик HY3131 (датчик холодного спая), k — ppm/°C на каждый
+   диапазон (команды TCOR, справочник SCPI прошивки). */
+WM.define('dm40-tcor', {
+  title: 'Температурная коррекция DM40', dev: 'dm40', devName: 'DM40', w: 560, h: 560,
+  make(win, dev) {
+    /* Порядок как в ответе TCOR:ALL?: 60 mV … 1000 V, 60 Ω … 600 MΩ. */
+    const R = [['VOLT', 0.06, '60 mV'], ['VOLT', 0.6, '600 mV'], ['VOLT', 6, '6 V'], ['VOLT', 60, '60 V'], ['VOLT', 600, '600 V'], ['VOLT', 1000, '1000 V'],
+      ['RES', 60, '60 Ω'], ['RES', 600, '600 Ω'], ['RES', 6e3, '6 kΩ'], ['RES', 6e4, '60 kΩ'], ['RES', 6e5, '600 kΩ'], ['RES', 6e6, '6 MΩ'], ['RES', 6e7, '60 MΩ'], ['RES', 6e8, '600 MΩ']];
+    const num = s => { const v = parseFloat(String(s).replace(',', '.')); return Number.isFinite(v) ? v : null; };
+    const send = (cmd) => dev.w(cmd).then(read).catch(errToast);
+    const on = toggle('Коррекция включена', false, v => send(`TCOR ${v ? 'ON' : 'OFF'}`));
+    const t0 = h('input', { type: 'text', inputmode: 'decimal', 'aria-label': 'T0, °C', onchange: () => { const v = num(t0.value); if (v !== null) send(`TCOR:T0 ${v}`); } });
+    const temp = h('b', { text: '–' }), age = h('small', { class: 'note' }), msg = h('small', { class: 'note' });
+    const cells = R.map(([f, r, name]) => {
+      const i = h('input', { type: 'text', inputmode: 'decimal', 'aria-label': `${name}, ppm/°C`, placeholder: '0',
+        onchange: () => { const v = num(i.value || '0'); if (v !== null) send(`TCOR:${f} ${r},${v}`); } });
+      return i;
+    });
+    const row = k => h('tr', {}, h('td', { text: R[k][2] }), h('td', {}, cells[k]));
+    const table = (from, to, head) => h('table', { class: 'grid' }, h('thead', {}, h('tr', {}, h('th', { text: head }), h('th', { text: 'ppm/°C' }))), h('tbody', {}, ...Array.from({ length: to - from }, (_, j) => row(from + j))));
+    win.body.append(h('div', { class: 'col pad' },
+      h('div', { class: 'row wrap' }, on, field('T0, °C', t0), h('button', { class: 'btn', onclick: read }, 'Прочитать из прибора')),
+      h('div', { class: 'row wrap' }, h('span', { text: 'Датчик HY3131:' }), temp, age),
+      h('div', { class: 'scroll' }, h('div', { class: 'row wrap', style: 'align-items:flex-start' }, table(0, 6, 'DC V'), table(6, 14, 'Сопротивление'))),
+      h('small', { class: 'note', text: 'Показание × (1 − k·10⁻⁶·(T − T0)). Знак коэффициента любой; 0 — диапазон не поправляется. Датчик читается раз в минуту, пока коррекция включена и прибор в DC V или Ω (около 2 с без нового показания). Нужна прошивка opendm40 0.4.27 или новее.' }), msg));
+    async function read() {
+      try {
+        const r = (await dev.q('TCOR:ALL?')).split(',').map(parseFloat);
+        if (r.length < 16 || r.some(x => !Number.isFinite(x))) throw new Error('Прибор не знает TCOR: нужна прошивка opendm40 0.4.27 или новее');
+        on.set(r[0] === 1);
+        if (document.activeElement !== t0) t0.value = +r[1].toFixed(2);
+        cells.forEach((c, k) => { if (document.activeElement !== c) c.value = r[2 + k] ? +r[2 + k].toFixed(1) : ''; });
+        msg.textContent = '';
+      } catch (e) { msg.textContent = e.message || String(e); }
+    }
+    async function poll() {
+      if (document.hidden) return;
+      try {
+        const r = (await dev.q('TCOR:TEMP?')).split(',').map(parseFloat);
+        if (!(r[0] < 1e30)) { temp.textContent = 'ещё не измерен'; age.textContent = ''; return; }
+        temp.textContent = r[0].toFixed(2) + ' °C'; age.textContent = Number.isFinite(r[1]) ? `${Math.round(r[1])} с назад` : '';
+      } catch { }
+    }
+    read(); poll();
+    const t = setInterval(poll, 5000);
+    return { dispose() { clearInterval(t); } };
+  },
+});
+
 /* ---------- DM40: файлы ---------- */
 WM.define('dm40-files', {
   title: 'Файлы DM40', dev: 'dm40', devName: 'DM40', w: 560, h: 360,
