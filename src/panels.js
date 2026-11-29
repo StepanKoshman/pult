@@ -552,9 +552,9 @@ WM.define('dm40-inrush', {
 /* ---------- DM40: температурная коррекция ---------- */
 /* Прошивка opendm40 0.4.27+: показание DC mV / V и Ω × (1 − k·10⁻⁶·(T − T0)),
    T — внутренний датчик HY3131 (датчик холодного спая), k — ppm/°C на каждый
-   диапазон (команды TCOR, справочник SCPI прошивки). */
+   диапазон (команды TCOR, справочник SCPI прошивки). 0.4.29+: нагрев шунта 10 A. */
 WM.define('dm40-tcor', {
-  title: 'Температурная коррекция DM40', dev: 'dm40', devName: 'DM40', w: 560, h: 560,
+  title: 'Температурная коррекция DM40', dev: 'dm40', devName: 'DM40', w: 560, h: 720,
   make(win, dev) {
     /* Порядок как в ответе TCOR:ALL?: 60 mV … 1000 V, 60 Ω … 600 MΩ. */
     const R = [['VOLT', 0.06, '60 mV'], ['VOLT', 0.6, '600 mV'], ['VOLT', 6, '6 V'], ['VOLT', 60, '60 V'], ['VOLT', 600, '600 V'], ['VOLT', 1000, '1000 V'],
@@ -569,12 +569,23 @@ WM.define('dm40-tcor', {
         onchange: () => { const v = num(i.value || '0'); if (v !== null) send(`TCOR:${f} ${r},${v}`); } });
       return i;
     });
+    /* Нагрев шунта 10 A (opendm40 0.4.29+): TCOR:SHUN <i>,<v>, в TCOR:ALL? после 14 диапазонов. */
+    const SH = [['Kf, ppm/A²', 'быстрая часть: ppm на 1 A²'], ['τ быстрая, с', 'постоянная времени быстрой части'], ['Ks, ppm', 'медленная часть при 7,5 A'], ['τ медленная, с', 'постоянная времени медленной части']];
+    const MINE = [18.7, 27, 1040, 377];
+    const sh = SH.map(([name, tip], j) => h('input', { type: 'text', inputmode: 'decimal', 'aria-label': name, title: tip, placeholder: '0',
+      onchange: e => { const v = num(e.target.value || '0'); if (v !== null) send(`TCOR:SHUN ${j},${v}`); } }));
+    const shBox = h('div', { class: 'col' },
+      h('b', { text: 'Нагрев шунта 10 A (DC и AC A на гнезде A)' }),
+      h('table', { class: 'grid' }, h('tbody', {}, ...SH.map(([name], j) => h('tr', {}, h('td', { text: name }), h('td', {}, sh[j]))))),
+      h('div', { class: 'row wrap' }, h('button', { class: 'btn', onclick: async () => { try { for (let j = 0; j < 4; j++) await dev.w(`TCOR:SHUN ${j},${MINE[j]}`); await read(); } catch (e) { errToast(e); } } }, 'Значения по замеру 29.11.2026'),
+        h('button', { class: 'btn', onclick: async () => { try { for (let j = 0; j < 4; j++) await dev.w(`TCOR:SHUN ${j},0`); await read(); } catch (e) { errToast(e); } } }, 'Сбросить')),
+      h('small', { class: 'note', text: 'Показание / (1 − 10⁻⁶·(Kf·F + Ks·S)): F следует за I² с быстрой постоянной времени, S — за (I / 7,5 A)⁵ с медленной. Значения по замеру — для DM40, измеренного 29.11.2026 против EL15; у другого прибора шунт может вести себя иначе. Работает, пока включена коррекция. Нужна прошивка opendm40 0.4.29 или новее.' }));
     const row = k => h('tr', {}, h('td', { text: R[k][2] }), h('td', {}, cells[k]));
     const table = (from, to, head) => h('table', { class: 'grid' }, h('thead', {}, h('tr', {}, h('th', { text: head }), h('th', { text: 'ppm/°C' }))), h('tbody', {}, ...Array.from({ length: to - from }, (_, j) => row(from + j))));
     win.body.append(h('div', { class: 'col pad' },
       h('div', { class: 'row wrap' }, on, field('T0, °C', t0), h('button', { class: 'btn', onclick: read }, 'Прочитать из прибора')),
       h('div', { class: 'row wrap' }, h('span', { text: 'Датчик HY3131:' }), temp, age),
-      h('div', { class: 'scroll' }, h('div', { class: 'row wrap', style: 'align-items:flex-start' }, table(0, 6, 'DC V'), table(6, 14, 'Сопротивление'))),
+      h('div', { class: 'scroll' }, h('div', { class: 'row wrap', style: 'align-items:flex-start' }, table(0, 6, 'DC V'), table(6, 14, 'Сопротивление')), shBox),
       h('small', { class: 'note', text: 'Показание × (1 − k·10⁻⁶·(T − T0)). Знак коэффициента любой; 0 — диапазон не поправляется. Датчик читается раз в минуту, пока коррекция включена и прибор в DC V или Ω (около 2 с без нового показания). Нужна прошивка opendm40 0.4.27 или новее.' }), msg));
     async function read() {
       try {
@@ -583,6 +594,8 @@ WM.define('dm40-tcor', {
         on.set(r[0] === 1);
         if (document.activeElement !== t0) t0.value = +r[1].toFixed(2);
         cells.forEach((c, k) => { if (document.activeElement !== c) c.value = r[2 + k] ? +r[2 + k].toFixed(1) : ''; });
+        shBox.hidden = r.length < 20;
+        sh.forEach((c, j) => { if (document.activeElement !== c) c.value = r[16 + j] ? +r[16 + j].toFixed(1) : ''; });
         msg.textContent = '';
       } catch (e) { msg.textContent = e.message || String(e); }
     }
